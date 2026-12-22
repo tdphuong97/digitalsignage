@@ -7,6 +7,15 @@ description: Các phiên bản đã phát hành và thay đổi trong từng b�
 Bộ cài của từng bản có ở trang [Releases](https://github.com/tdphuong97/digitalsignage/releases).
 
 {% updates format="full" %}
+{% update date="2026-12-22" %}
+## Phiên bản 1.1.0
+
+* **Chiếu ảnh tạm thời theo ngày** (sinh nhật, Noel, sự kiện): tick **Chiếu tạm thời** rồi chọn từ ngày nào đến hết ngày nào. Trong các ngày đó TV chỉ chiếu ảnh tạm (hoặc chiếu thêm vào vòng chiếu, tùy chọn), hết ngày TV tự quay lại như cũ. Ảnh tạm tự xóa khỏi TV sau khi hết hạn; bỏ tick **Tự xóa khỏi TV khi hết hạn** nếu muốn giữ lại dùng năm sau.
+* Nút **Hẹn giờ** ở từng ảnh đang có trên TV để đổi ngày hoặc bỏ hẹn giờ; danh sách ghi rõ ảnh nào đang chiếu, đang chờ đến ngày hay đã hết hạn.
+* **Chẩn đoán** báo khi TV có file nhưng không chiếu gì vì tất cả đang chờ đến ngày hoặc đã hết hạn.
+* Cần cập nhật máy chủ lên bản 3 trước, xem [Cập nhật máy chủ và trang chiếu](../quan-tri/cap-nhat-may-chu.md). Máy chủ cũ vẫn dùng bình thường, chỉ chưa có ô **Chiếu tạm thời**.
+{% endupdate %}
+
 {% update date="2026-11-08" %}
 ## Phiên bản 1.0.4
 

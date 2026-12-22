@@ -169,29 +169,39 @@
                        AutomationProperties.Name="Danh sách đang chiếu">
                 <ListBox.ItemTemplate>
                   <DataTemplate DataType="{x:Type local:RemoteItem}">
-                    <Grid Margin="16,8,12,8">
+                    <Grid x:Name="Row" Margin="16,8,12,8">
                       <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="30"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                       </Grid.ColumnDefinitions>
-                      <TextBlock Text="{Binding Number}" Style="{StaticResource Muted}" VerticalAlignment="Center"
+                      <TextBlock Text="{Binding NumberText}" Style="{StaticResource Muted}" VerticalAlignment="Center"
                                  HorizontalAlignment="Center" FontSize="12"/>
                       <Border Grid.Column="1" Width="34" Height="34" CornerRadius="8" Background="{StaticResource AccentSoftBrush}" Margin="4,0,12,0">
                         <TextBlock Style="{StaticResource Icon}" Text="{Binding Glyph}" Foreground="{StaticResource AccentBrush}" FontSize="15"/>
                       </Border>
                       <StackPanel Grid.Column="2" VerticalAlignment="Center">
                         <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding DisplayName}" FontSize="13.5"/>
-                        <TextBlock Text="{Binding KindText}" Style="{StaticResource Muted}" FontSize="12"/>
+                        <TextBlock Text="{Binding SubText}" Style="{StaticResource Muted}" FontSize="12"
+                                   TextWrapping="Wrap" ToolTip="{Binding SubText}"/>
                       </StackPanel>
                       <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                        <Button Style="{StaticResource GhostButton}" Tag="&#xE787;" Content="Hẹn giờ" Click="Schedule_Click"
+                                ToolTip="Chọn ngày chiếu cho ảnh này" Margin="0,0,2,0"
+                                Visibility="{Binding CanSchedule, Converter={StaticResource BoolToVis}}"/>
                         <Button Style="{StaticResource GhostButton}" Tag="&#xE8A7;" Content="Xem" Click="View_Click"
                                 ToolTip="Xem ảnh, video này"/>
                         <Button Style="{StaticResource DangerGhostButton}" Tag="&#xE74D;" Content="Xóa" Click="Delete_Click"
                                 ToolTip="Xóa khỏi TV" Margin="2,0,0,0"/>
                       </StackPanel>
                     </Grid>
+                    <DataTemplate.Triggers>
+                      <!-- a picture that waits for its days, ended, or steps aside: dimmer than the ones on the air -->
+                      <DataTrigger Binding="{Binding Playing}" Value="False">
+                        <Setter TargetName="Row" Property="Opacity" Value="0.62"/>
+                      </DataTrigger>
+                    </DataTemplate.Triggers>
                   </DataTemplate>
                 </ListBox.ItemTemplate>
               </ListBox>
@@ -221,6 +231,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
           <StackPanel Margin="20,16,20,12">
@@ -303,7 +314,29 @@
                      Visibility="{Binding QueueEmpty, Converter={StaticResource BoolToVis}}"
                      Text="Các file bạn thêm sẽ hiện ở đây. Video sẽ được nén trên máy này trước khi đưa lên, nên có thể mất vài phút."/>
 
-          <DockPanel Grid.Row="3" Margin="20,14,20,16" LastChildFill="True">
+          <!-- Temporary pictures: only when the server knows how (Worker v3) -->
+          <!-- One line plus a button: the days themselves are chosen in a dialog, so this block never grows and
+               never pushes the Start button out of the card (it appears once files are waiting, like the queue). -->
+          <Border Grid.Row="3" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="20,10,20,10"
+                  Visibility="{Binding TempBlockVisible, Converter={StaticResource BoolToVis}}" IsEnabled="{Binding IsIdle}">
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Tag="&#xE787;" Content="Đổi ngày…"
+                      Click="TempPick_Click" VerticalAlignment="Center" Foreground="{StaticResource AccentBrush}"
+                      Visibility="{Binding TempOn, Converter={StaticResource BoolToVis}}"/>
+              <StackPanel VerticalAlignment="Center">
+                <CheckBox x:Name="TempCheck" IsChecked="{Binding TempOn, Mode=TwoWay}" Click="TempCheck_Click" FontWeight="SemiBold"
+                          Content="Chiếu tạm thời (sinh nhật, Noel, sự kiện…)"
+                          AutomationProperties.Name="Chiếu tạm thời"/>
+                <TextBlock Text="{Binding TempSummary}" Style="{StaticResource Muted}" Margin="24,2,0,0" TextWrapping="Wrap"
+                           FontSize="12.5" Visibility="{Binding TempOn, Converter={StaticResource BoolToVis}}"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <TextBlock Grid.Row="3" Style="{StaticResource Muted}" Margin="20,10,20,10" TextWrapping="Wrap" FontSize="12.5"
+                     Visibility="{Binding TempNoteVisible, Converter={StaticResource BoolToVis}}"
+                     Text="Muốn chiếu ảnh theo ngày, nhờ IT cập nhật máy chủ lên bản 3 (có trong hướng dẫn cho IT)."/>
+
+          <DockPanel Grid.Row="4" Margin="20,14,20,16" LastChildFill="True">
             <Button DockPanel.Dock="Right" x:Name="StartButton" Style="{StaticResource PrimaryButton}" Tag="&#xE898;"
                     Content="{Binding StartText}" Click="Start_Click" IsEnabled="{Binding CanStart}"
                     Visibility="{Binding IsIdle, Converter={StaticResource BoolToVis}}"/>

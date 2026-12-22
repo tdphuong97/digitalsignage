@@ -13,6 +13,7 @@
 * [Đưa ảnh, video lên TV](su-dung/dua-noi-dung-len-tv.md)
 * [Xóa nội dung khỏi TV](su-dung/xoa-noi-dung.md)
 * [Đổi thứ tự chiếu](su-dung/doi-thu-tu-chieu.md)
+* [Chiếu ảnh tạm thời theo ngày](su-dung/chieu-tam-thoi.md)
 * [Cập nhật phần mềm](su-dung/cap-nhat-phan-mem.md)
 
 ## Tìm hiểu

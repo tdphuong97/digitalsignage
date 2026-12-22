@@ -31,15 +31,36 @@ public static class Glyphs
     public const string Error = "";
 }
 
-/// <summary>A file that is on a TV now.</summary>
-public sealed class RemoteItem(int number, string key, string displayName)
+/// <summary>
+/// A file that is on a TV. <paramref name="number"/> is its place in what the TV plays now (0 when it is not playing:
+/// it waits for its days, ended, or is stepping aside for a replacement). <paramref name="window"/> is its days, if any.
+/// </summary>
+public sealed class RemoteItem(int number, string key, string displayName,
+    TempWindow? window = null, DateTimeOffset? now = null, bool canSchedule = false)
 {
     public int Number { get; } = number;
+    public string NumberText => Number > 0 ? Number.ToString() : "–";
+    public bool Playing => Number > 0;
     public string Key { get; } = key;
     public string DisplayName { get; } = displayName;
     public bool IsVideo { get; } = key.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
     public string Glyph => IsVideo ? Glyphs.Video : Glyphs.Photo;
     public string KindText => IsVideo ? "Video" : "Ảnh";
+    public TempWindow? Window { get; } = window;
+
+    /// <summary>The server knows temporary files (Worker v3), so the Hẹn giờ button makes sense.</summary>
+    public bool CanSchedule { get; } = canSchedule;
+
+    /// <summary>The line under the name: the kind, and what the days do with this file.</summary>
+    public string SubText
+    {
+        get
+        {
+            if (Window is not null && now is { } n) return $"{KindText} · {Window.StatusText(n)}";
+            if (!Playing) return $"{KindText} · Tạm nghỉ, đang chiếu ảnh thay thế";
+            return KindText;
+        }
+    }
 }
 
 public enum QueueState { Waiting, Running, Done, Failed }

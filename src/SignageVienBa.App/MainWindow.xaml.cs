@@ -15,7 +15,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private readonly AppSettings _settings;
     private readonly IReadOnlyList<string> _startupPaths;
     private readonly bool _justUpdated;
-    private readonly Dictionary<int, IReadOnlyList<string>> _remoteKeys = [];
+    private readonly Dictionary<int, IReadOnlyList<string>> _remoteKeys = [];   // what each TV plays now
+    private readonly Dictionary<int, IReadOnlyList<string>> _allKeys = [];      // every file on each TV, also those waiting
+    private readonly Dictionary<int, ScheduleInfo> _schedules = [];
+    private bool? _windowsSupported;   // null until the server has been asked; false = a Worker from before v3
+    private bool _tempOn;
+    private TempWindow? _tempPick;   // the days chosen for the files waiting to go up
     private readonly Dictionary<int, string> _counts = new() { [1] = "Đang tải…", [2] = "Đang tải…" };
     private TvScreen _tv = new(1);
     private CancellationTokenSource? _run;
@@ -60,6 +65,43 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public bool ShowRemoteMessage => _remoteMessage.Length > 0;
     public bool RemoteFailed => _remoteFailed;
 
+    /// <summary>The "Chiếu tạm thời" block shows only on a server that knows temporary pictures (Worker v3).</summary>
+    public bool TempAvailable => _windowsSupported == true;
+    public bool TempUnavailableNote => _windowsSupported == false;
+
+    // like the queue, these blocks appear once files are waiting (an empty window keeps its old, roomier layout)
+    public bool TempBlockVisible => TempAvailable && QueueHasItems;
+    public bool TempNoteVisible => TempUnavailableNote && QueueHasItems;
+
+    public string TempSummary => _tempPick is not { } w
+        ? "Chưa chọn ngày. Bấm Đổi ngày…"
+        : $"{w.DaysText} · {(w.Mode == TempMode.Replace ? "thay các ảnh đang chiếu" : "chiếu thêm vào vòng chiếu")} · {(w.Purge ? "tự xóa sau đó" : "giữ lại")}";
+
+    public bool TempOn
+    {
+        get => _tempOn;
+        set
+        {
+            if (_tempOn == value) return;
+            _tempOn = value;
+            if (!value) _tempPick = null;
+            Raise();
+            Raise(nameof(TempSummary));
+            Raise(nameof(StartText));
+        }
+    }
+
+    private void SetWindowsSupport(bool supported)
+    {
+        if (_windowsSupported == supported) return;
+        _windowsSupported = supported;
+        if (!supported) TempOn = false;
+        Raise(nameof(TempAvailable));
+        Raise(nameof(TempUnavailableNote));
+        Raise(nameof(TempBlockVisible));
+        Raise(nameof(TempNoteVisible));
+    }
+
     public bool IsBusy => _busy;
     public bool IsIdle => !_busy;
     public bool CanSwitchTv => !_busy;
@@ -70,7 +112,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public double DropZoneHeight => QueueEmpty ? 180 : 0;
     public bool HasFinished => !_busy && Queue.Any(q => q.State is QueueState.Done or QueueState.Failed);
     public bool CanStart => !_busy && WaitingCount > 0;
-    public string StartText => WaitingCount > 0 ? $"Đưa lên {_tv.Label} ({WaitingCount} file)" : $"Đưa lên {_tv.Label}";
+    public string StartText => WaitingCount > 0
+        ? $"Đưa lên {_tv.Label} ({WaitingCount} file{(TempOn ? ", tạm thời" : "")})"
+        : $"Đưa lên {_tv.Label}";
 
     public string Summary
     {
@@ -93,6 +137,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         Raise(nameof(QueueEmpty));
         Raise(nameof(QueueHasItems));
+        Raise(nameof(TempBlockVisible));
+        Raise(nameof(TempNoteVisible));
         Raise(nameof(DropZoneHeight));
         Raise(nameof(HasFinished));
         Raise(nameof(CanStart));
@@ -124,7 +170,35 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Raise(tv == 1 ? nameof(Tv1Count) : nameof(Tv2Count));
     }
 
-    private static string CountText(int n) => n == 0 ? "Chưa có nội dung" : $"{n} nội dung";
+    private static string CountText(int playing, int waiting = 0) => (playing, waiting) switch
+    {
+        (0, 0) => "Chưa có nội dung",
+        (0, _) => $"Không chiếu gì · {waiting} chờ ngày",
+        (_, 0) => $"{playing} nội dung",
+        _ => $"{playing} nội dung · {waiting} chờ ngày",
+    };
+
+    /// <summary>
+    /// What a TV plays now and every file it holds. A server with windows says both in one answer; an older one only
+    /// has the list, and then nothing is hidden and windows cannot be used.
+    /// </summary>
+    private async Task<(IReadOnlyList<string> Playing, IReadOnlyList<string> All, ScheduleInfo? Info)> FetchTvAsync(TvScreen tv)
+    {
+        var client = _settings.CreateClient();
+        var info = await client.ScheduleAsync(tv, CancellationToken.None);
+        if (info is not null) return (info.PlayingAt(info.ServerNow), info.Files, info);
+        var keys = await client.ListAsync(tv, CancellationToken.None);
+        return (keys, keys, null);
+    }
+
+    private void RememberTv(TvScreen tv, IReadOnlyList<string> playing, IReadOnlyList<string> all, ScheduleInfo? info)
+    {
+        _remoteKeys[tv.Number] = playing;
+        _allKeys[tv.Number] = all;
+        if (info is null) _schedules.Remove(tv.Number); else _schedules[tv.Number] = info;
+        SetWindowsSupport(info is not null);
+        SetCount(tv.Number, CountText(playing.Count, all.Count - playing.Count));
+    }
 
     // ---------- start / close ----------
 
@@ -297,14 +371,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         try
         {
-            var keys = await _settings.CreateClient().ListAsync(tv, CancellationToken.None);
+            var (keys, all, info) = await FetchTvAsync(tv);
             if (version != _loadVersion) return;
-            _remoteKeys[tv.Number] = keys;
+            RememberTv(tv, keys, all, info);
             RemoteItems.Clear();
-            for (var i = 0; i < keys.Count; i++)
-                RemoteItems.Add(new RemoteItem(i + 1, keys[i], NameRules.DisplayName(tv, keys[i])));
-            SetCount(tv.Number, CountText(keys.Count));
-            SetRemoteMessage(keys.Count == 0 ? $"{tv.Label} chưa có nội dung nào.\nThêm ảnh hoặc video ở khung bên phải." : "", failed: false);
+            // what plays now first, in play order and numbered; then what waits for its days or has ended
+            var shown = keys.Concat(all.Where(k => !keys.Contains(k))).ToList();
+            for (var i = 0; i < shown.Count; i++)
+                RemoteItems.Add(new RemoteItem(i < keys.Count ? i + 1 : 0, shown[i], NameRules.DisplayName(tv, shown[i]),
+                    info?.WindowOf(shown[i]), info?.ServerNow, canSchedule: info is not null));
+            SetRemoteMessage(all.Count == 0 ? $"{tv.Label} chưa có nội dung nào.\nThêm ảnh hoặc video ở khung bên phải." : "", failed: false);
             Raise(nameof(RemoteTitle));
             MarkReplacements();
         }
@@ -322,9 +398,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (!_settings.IsComplete) { SetCount(tv.Number, "Chưa cài đặt"); return; }
         try
         {
-            var keys = await _settings.CreateClient().ListAsync(tv, CancellationToken.None);
-            _remoteKeys[tv.Number] = keys;
-            SetCount(tv.Number, CountText(keys.Count));
+            var (keys, all, info) = await FetchTvAsync(tv);
+            RememberTv(tv, keys, all, info);
         }
         catch (SignageException)
         {
@@ -335,7 +410,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>Tells waiting files whether they will replace one already on the chosen TV.</summary>
     private void MarkReplacements()
     {
-        var keys = _remoteKeys.TryGetValue(_tv.Number, out var k) ? k : [];
+        // a file that waits for its days is replaced by a new upload under the same name just the same
+        var keys = _allKeys.TryGetValue(_tv.Number, out var k) ? k : [];
         foreach (var q in Queue.Where(q => q.State == QueueState.Waiting))
             q.Replaces = keys.Contains(NameRules.KeyFor(_tv, q.TargetName), StringComparer.OrdinalIgnoreCase);
     }
@@ -443,6 +519,58 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             MessageBox.Show(this, ex.Message, "Signage Viên Ba", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    /// <summary>Hẹn giờ on a file that is already on the TV: pick its days, change them, or take them off.</summary>
+    /// <summary>Asks for the days the waiting files should play. False (nothing changed) when the person cancels.</summary>
+    private bool PickTempDays()
+    {
+        var now = _schedules.TryGetValue(_tv.Number, out var info) ? info.ServerNow : DateTimeOffset.Now;
+        var dialog = ScheduleWindow.ForNewFiles(_tv.Label, WaitingCount, _tempPick, now);
+        dialog.Owner = this;
+        if (dialog.ShowDialog() != true || dialog.Window is not { } picked) return false;
+        _tempPick = picked;
+        Raise(nameof(TempSummary));
+        return true;
+    }
+
+    private void TempCheck_Click(object sender, RoutedEventArgs e)
+    {
+        // ticked with no days yet: ask right away; cancelled means the box goes back to unticked
+        if (TempOn && _tempPick is null && !PickTempDays()) TempOn = false;
+    }
+
+    private void TempPick_Click(object sender, RoutedEventArgs e) => PickTempDays();
+
+    private async void Schedule_Click(object sender, RoutedEventArgs e)
+    {
+        if (((FrameworkElement)sender).DataContext is not RemoteItem item) return;
+        var tv = _tv;
+        if (!_schedules.TryGetValue(tv.Number, out var info)) return;
+        var dialog = new ScheduleWindow(item.DisplayName, item.Window, info.ServerNow) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+        try
+        {
+            var client = _settings.CreateClient();
+            if (dialog.Result == ScheduleWindow.Outcome.Removed)
+            {
+                await client.ClearWindowAsync(item.Key, CancellationToken.None);
+            }
+            else if (dialog.Window is { } window)
+            {
+                if (!info.HasAlwaysPlayingFile(except: item.Key) &&
+                    MessageBox.Show(this, $"{tv.Label} chưa có ảnh thường nào (chiếu mọi ngày). Ngoài các ngày này, TV sẽ không chiếu gì.\n\nVẫn lưu?",
+                        "Hẹn giờ", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                    return;
+                await client.SetWindowAsync(item.Key, window, CancellationToken.None);
+            }
+        }
+        catch (SignageException ex)
+        {
+            MessageBox.Show(this, ex.Message, "Không hẹn giờ được", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        if (tv == _tv) await LoadRemoteAsync(quiet: true);
+        else await LoadCountAsync(tv);
     }
 
     private async void Delete_Click(object sender, RoutedEventArgs e)
@@ -558,6 +686,25 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (!_settings.IsComplete && !OpenSettings(firstRun: true)) return;
 
         var tv = _tv;
+        TempWindow? window = null;
+        if (TempOn && TempAvailable)
+        {
+            window = _tempPick;
+            if (window is null)
+            {
+                MessageBox.Show(this, "Chọn ngày chiếu tạm thời (nút Đổi ngày…) hoặc bỏ dấu tick.", "Chiếu tạm thời", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            // outside these days the TV plays what is left: warn when that is nothing
+            var batch = Queue.Where(q => q.State == QueueState.Waiting).Select(q => NameRules.KeyFor(tv, q.TargetName))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var hasNormalFile = _schedules.TryGetValue(tv.Number, out var known) &&
+                known.Files.Any(k => !known.Windows.ContainsKey(k) && !batch.Contains(k));
+            if (!hasNormalFile &&
+                MessageBox.Show(this, $"{tv.Label} chưa có ảnh thường nào (chiếu mọi ngày). Ngoài các ngày {window.DaysText}, TV sẽ không chiếu gì.\n\nVẫn đưa lên?",
+                    "Chiếu tạm thời", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                return;
+        }
         var uploader = new Uploader(VideoTools.Locate(), _settings.CreateClient());
         int ok = 0, failed = 0;
         _run = new CancellationTokenSource();
@@ -572,8 +719,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 Raise(nameof(Summary));
                 try
                 {
-                    await uploader.RunAsync(item.SourcePath, item.TargetName, tv, new Progress<JobProgress>(item.Report), _run.Token);
-                    item.Succeed(tv.Label);
+                    await uploader.RunAsync(item.SourcePath, item.TargetName, tv, new Progress<JobProgress>(item.Report), _run.Token, window);
+                    item.Succeed(window is null ? tv.Label : $"{tv.Label}, chiếu {window.DaysText}");
                     ok++;
                     if (tv == _tv) _ = LoadRemoteAsync(quiet: true);
                 }
@@ -608,6 +755,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 _ => $"Xong: {ok} file đã lên {tv.Label}. TV sẽ chiếu từ vòng sau.",
             };
             SetBusy(false);
+            // the days were meant for this batch: the next files go up as usual unless they are ticked again
+            if (WaitingCount == 0) TempOn = false;
         }
         if (tv == _tv) await LoadRemoteAsync(quiet: true);
         else await LoadCountAsync(tv);

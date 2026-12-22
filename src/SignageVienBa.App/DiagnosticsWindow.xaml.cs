@@ -109,6 +109,21 @@ public partial class DiagnosticsWindow : Window
     }
 
     /// <summary>Runs one check; anything unexpected becomes "could not check" instead of a crash.</summary>
+    /// <summary>
+    /// What a TV plays, judged together with the files that wait for their days (a server with temporary pictures knows
+    /// both); with an older server, or when the schedule cannot be read, only the playlist is judged.
+    /// </summary>
+    private static async Task<CheckOutcome> ContentAsync(SignageClient client, TvScreen tv, IReadOnlyList<string> playing)
+    {
+        try
+        {
+            if (await client.ScheduleAsync(tv, CancellationToken.None) is { } info)
+                return Diagnosis.TvContent(tv, info.PlayingAt(info.ServerNow), info.Files);
+        }
+        catch (SignageException) { }
+        return Diagnosis.TvContent(tv, playing);
+    }
+
     private static async Task Run(CheckRow row, Func<Task<CheckOutcome>> check)
     {
         try
@@ -154,12 +169,12 @@ public partial class DiagnosticsWindow : Window
             return;
         }
         _server.Outcome = CheckOutcome.Ok($"Máy chủ trả lời sau {clock.ElapsedMilliseconds} ms.");
-        _tv1.Outcome = Diagnosis.TvContent(tv1, keys1);
+        _tv1.Outcome = await ContentAsync(client, tv1, keys1);
 
         await Task.WhenAll(
             Run(_tv2, async () =>
             {
-                try { return Diagnosis.TvContent(tv2, await client.ListAsync(tv2, CancellationToken.None)); }
+                try { return await ContentAsync(client, tv2, await client.ListAsync(tv2, CancellationToken.None)); }
                 catch (SignageException e) { return CheckOutcome.Fail(e.Message, "Bấm Chạy lại sau ít phút. Vẫn lỗi thì báo IT."); }
             }),
             Run(_key, async () =>

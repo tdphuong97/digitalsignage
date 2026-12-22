@@ -2,6 +2,12 @@
 
 Mỗi phiên bản là một mục `## <phiên bản>`, mỗi thay đổi một dòng. `build\publish.ps1` lấy đúng mục của phiên bản đang phát hành làm ghi chú cho bản cập nhật.
 
+## 1.1.0
+- Chiếu ảnh tạm thời theo ngày (sinh nhật, Noel, sự kiện): thêm ảnh rồi tick "Chiếu tạm thời", chọn từ ngày nào đến hết ngày nào. Trong các ngày đó TV chỉ chiếu ảnh tạm (hoặc chiếu thêm vào vòng chiếu, tùy chọn), hết ngày TV tự quay lại như cũ. Ảnh tạm tự xóa khỏi TV sau khi hết hạn, bỏ tick "Tự xóa khỏi TV khi hết hạn" nếu muốn giữ lại dùng năm sau.
+- Nút "Hẹn giờ" ở từng ảnh đang có trên TV để đổi ngày hoặc bỏ hẹn giờ; danh sách ghi rõ ảnh nào đang chiếu, đang chờ đến ngày hay đã hết hạn.
+- Chẩn đoán báo khi TV có file nhưng không chiếu gì vì tất cả đang chờ đến ngày hoặc đã hết hạn.
+- Cần cập nhật máy chủ lên bản 3 trước (nhờ IT, có trong hướng dẫn cho IT). Máy chủ cũ vẫn dùng bình thường, chỉ chưa có ô "Chiếu tạm thời".
+
 ## 1.0.4
 - Tên file trên TV không dấu: chữ có dấu thành chữ không dấu (đ thành d), ví dụ "Chào mừng.jpg" thành "Chao-mung.jpg". File trên máy giữ nguyên tên; file đã đưa lên từ trước giữ tên cũ.
 

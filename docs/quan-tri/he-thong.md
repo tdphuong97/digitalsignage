@@ -28,6 +28,8 @@ Xóa đi theo đường tương tự với `DELETE /upload?name=<tên>`. Xem dan
 
 Từ máy chủ bản 2, trang chiếu gửi `POST /heartbeat?screen=<số TV>` mỗi phút, kèm file đang chiếu và nhật ký gần đây. `GET /status` trả lần báo cuối của từng TV; phần mềm dùng nó cho chấm trạng thái và mục **Tín hiệu từ TV** trong **Chẩn đoán**. Hai địa chỉ này không cần mã và không chứa gì bí mật. Cách đưa bản 2 lên: [Cập nhật máy chủ và trang chiếu](cap-nhat-may-chu.md).
 
+Từ bản 3, mỗi ảnh có thể có ngày chiếu: `GET /manifest.json` chỉ trả những file đang đến lượt chiếu hôm nay, còn `GET /schedule.json` trả cả file chưa tới ngày hoặc đã hết hạn kèm ngày của chúng. Chi tiết và thứ tự cập nhật: [Cập nhật máy chủ và trang chiếu](cap-nhat-may-chu.md).
+
 ## Link TV đang mở
 
 | TV | Link | Tên file trong R2 |

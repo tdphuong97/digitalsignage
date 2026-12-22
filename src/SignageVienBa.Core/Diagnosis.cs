@@ -23,23 +23,33 @@ public static class Diagnosis
     public const long LowDiskBytes = 3L * 1024 * 1024 * 1024;
     public const long CriticalDiskBytes = 1L * 1024 * 1024 * 1024;
 
-    /// <summary>Looks at what a TV plays: nothing at all, half-compressed leftovers, files it cannot show.</summary>
-    public static CheckOutcome TvContent(TvScreen tv, IReadOnlyList<string> keys)
+    /// <summary>
+    /// Looks at what a TV plays: nothing at all, half-compressed leftovers, files it cannot show.
+    /// <paramref name="keys"/> is what plays now; <paramref name="all"/>, when the server knows temporary files, is every
+    /// file on the TV (some wait for their days, some ended).
+    /// </summary>
+    public static CheckOutcome TvContent(TvScreen tv, IReadOnlyList<string> keys, IReadOnlyList<string>? all = null)
     {
+        all ??= keys;
+        if (keys.Count == 0 && all.Count > 0)
+            return CheckOutcome.Warn($"{tv.Label} có {all.Count} file nhưng đang không chiếu gì, vì tất cả đang chờ đến ngày hoặc đã hết hạn.",
+                $"Đưa lên {tv.Label} một ảnh thường (không tick “Chiếu tạm thời”), hoặc bấm Hẹn giờ để chọn lại ngày.");
         if (keys.Count == 0)
             return CheckOutcome.Warn($"{tv.Label} chưa có nội dung nào, TV đang không chiếu gì.",
                 $"Đưa ít nhất một ảnh hoặc video lên {tv.Label}.");
 
-        var names = keys.Select(k => NameRules.DisplayName(tv, k)).ToList();
+        var names = all.Select(k => NameRules.DisplayName(tv, k)).ToList();
         var partial = names.Where(n => n.Contains(".tmp", StringComparison.OrdinalIgnoreCase)).ToList();
         var unplayable = names.Except(partial).Where(n => !Playable.Contains(Path.GetExtension(n))).ToList();
+        var hidden = all.Count - keys.Count;
+        var count = hidden > 0 ? $"{keys.Count} nội dung đang chiếu (và {hidden} file chờ ngày hoặc đã hết hạn)" : $"{keys.Count} nội dung";
         if (partial.Count == 0 && unplayable.Count == 0)
-            return CheckOutcome.Ok($"{keys.Count} nội dung, TV chiếu được tất cả.");
+            return CheckOutcome.Ok($"{count}, TV chiếu được tất cả.");
 
         var problems = new List<string>();
         if (partial.Count > 0) problems.Add("file nén dở " + List(partial));
         if (unplayable.Count > 0) problems.Add("file TV không chiếu được " + List(unplayable));
-        return CheckOutcome.Warn($"{keys.Count} nội dung, trong đó có {string.Join("; ", problems)}.",
+        return CheckOutcome.Warn($"{count}, trong đó có {string.Join("; ", problems)}.",
             $"Chọn {tv.Label}, bấm Xóa ở các dòng này. Cần video đó thì đưa lại bản gốc bằng phần mềm.");
     }
 

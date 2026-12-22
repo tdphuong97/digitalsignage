@@ -125,8 +125,13 @@ public sealed class SignageClient
         }
     }
 
-    /// <summary>Uploads one file under <paramref name="key"/>; replaces a file with the same key.</summary>
-    public async Task UploadAsync(string key, string filePath, IProgress<double>? progress, CancellationToken ct)
+    /// <summary>
+    /// Uploads one file under <paramref name="key"/>; replaces a file with the same key. With a <paramref name="window"/>
+    /// the file plays only on those days; the caller must have checked that the server knows windows
+    /// (<see cref="ScheduleAsync"/>), because a server from before v3 ignores them and would play the file for ever.
+    /// </summary>
+    public async Task UploadAsync(string key, string filePath, IProgress<double>? progress, CancellationToken ct,
+        TempWindow? window = null)
     {
         var length = new FileInfo(filePath).Length;
         if (length > MaxUploadBytes)
@@ -138,9 +143,10 @@ public sealed class SignageClient
 
         await SendAsync(() =>
         {
-            var req = new HttpRequestMessage(HttpMethod.Post, UploadUri(key)) { Content = content };
+            var req = new HttpRequestMessage(HttpMethod.Post, UploadUri(key, window)) { Content = content };
             return req;
-        }, authed: true, cts.Token, ct, isStall: () => watchdog.Fired);
+        }, authed: true, cts.Token, ct, isStall: () => watchdog.Fired,
+            explain: code => window is not null && code == HttpStatusCode.BadRequest ? WindowMessage(code) : null);
     }
 
     public async Task DeleteAsync(string key, CancellationToken ct)
@@ -148,6 +154,69 @@ public sealed class SignageClient
         using var cts = WithTimeout(ct, ShortTimeout);
         await SendAsync(() => new HttpRequestMessage(HttpMethod.Delete, UploadUri(key)), authed: true, cts.Token, ct);
     }
+
+    /// <summary>
+    /// A TV's files with their time windows and the server's clock (GET /schedule.json). Null when the server does not
+    /// offer it (a Worker before v3): then windows cannot be used.
+    /// </summary>
+    public async Task<ScheduleInfo?> ScheduleAsync(TvScreen tv, CancellationToken ct)
+    {
+        using var cts = WithTimeout(ct, ShortTimeout);
+        HttpResponseMessage resp;
+        try
+        {
+            resp = await _http.GetAsync(new Uri(_base, $"schedule.json?screen={tv.Number}"), HttpCompletionOption.ResponseContentRead, cts.Token);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException e)
+        {
+            throw new SignageException("Máy chủ không phản hồi. Kiểm tra mạng rồi thử lại.", e);
+        }
+        catch (HttpRequestException e)
+        {
+            throw new SignageException("Không kết nối được tới máy chủ. Kiểm tra mạng Internet.", e);
+        }
+        using (resp)
+        {
+            if (resp.StatusCode == HttpStatusCode.NotFound) return null;
+            if (!resp.IsSuccessStatusCode) throw new SignageException($"Máy chủ báo lỗi {(int)resp.StatusCode} khi đọc lịch hẹn giờ.");
+            var body = await resp.Content.ReadAsStringAsync(CancellationToken.None);
+            try
+            {
+                return ScheduleInfo.Parse(body);
+            }
+            catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+            {
+                throw new SignageException("Máy chủ trả về lịch hẹn giờ không đọc được.", e);
+            }
+        }
+    }
+
+    /// <summary>Gives a file that is already on the TV a window, or changes its window.</summary>
+    public async Task SetWindowAsync(string key, TempWindow window, CancellationToken ct)
+    {
+        using var cts = WithTimeout(ct, ShortTimeout);
+        await SendAsync(() => new HttpRequestMessage(HttpMethod.Put, new Uri(_base, $"schedule?name={NameRules.EncodeKey(key)}&{window.Query()}")),
+            authed: true, cts.Token, ct, explain: WindowMessage);
+    }
+
+    /// <summary>Takes the window off a file: it plays all the time again.</summary>
+    public async Task ClearWindowAsync(string key, CancellationToken ct)
+    {
+        using var cts = WithTimeout(ct, ShortTimeout);
+        await SendAsync(() => new HttpRequestMessage(HttpMethod.Delete, new Uri(_base, $"schedule?name={NameRules.EncodeKey(key)}")),
+            authed: true, cts.Token, ct, explain: WindowMessage);
+    }
+
+    private static string? WindowMessage(HttpStatusCode code) => code switch
+    {
+        HttpStatusCode.BadRequest => "Máy chủ không nhận khoảng ngày này. Chọn lại: ngày kết thúc phải từ hôm nay trở đi.",
+        HttpStatusCode.NotFound => "File này không còn trên TV (có thể đã bị xóa). Bấm Làm mới để xem danh sách mới.",
+        _ => null,
+    };
 
     /// <summary>
     /// Checks the address and the API key. The Worker has no read-only authenticated call, so this
@@ -159,10 +228,11 @@ public sealed class SignageClient
         await DeleteAsync("__kiem-tra-ket-noi__", ct);
     }
 
-    private Uri UploadUri(string key) => new(_base, "upload?name=" + NameRules.EncodeKey(key));
+    private Uri UploadUri(string key, TempWindow? window = null) =>
+        new(_base, "upload?name=" + NameRules.EncodeKey(key) + (window is null ? "" : "&" + window.Query()));
 
     private async Task<string> SendAsync(Func<HttpRequestMessage> make, bool authed, CancellationToken token,
-        CancellationToken userToken, Func<bool>? isStall = null)
+        CancellationToken userToken, Func<bool>? isStall = null, Func<HttpStatusCode, string?>? explain = null)
     {
         using var req = make();
         if (authed) req.Headers.Add("X-Api-Key", _apiKey);
@@ -189,6 +259,8 @@ public sealed class SignageClient
         using (resp)
         {
             if (resp.IsSuccessStatusCode) return await resp.Content.ReadAsStringAsync(CancellationToken.None);
+            if (resp.StatusCode != HttpStatusCode.Unauthorized && explain?.Invoke(resp.StatusCode) is { } special)
+                throw new SignageException(special);
             throw new SignageException(resp.StatusCode switch
             {
                 HttpStatusCode.Unauthorized => "Mã API không đúng. Vào Cài đặt để nhập lại.",
